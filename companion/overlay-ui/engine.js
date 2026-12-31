@@ -406,11 +406,29 @@ function frame(now) {
   } else if (state.mode === 'working') {
     const tClip = manifest.clips.typing
     if (state.subPhase === 'wakeUp') {
-      const u = Math.min(1, state.clipMs / 320)
+      const u = Math.min(1, state.clipMs / 380)
+      const ease = 0.5 - 0.5 * Math.cos(Math.PI * u)
       const hop = -Math.sin(u * Math.PI) * 14
       const sx = 1 - Math.sin(u * Math.PI) * 0.04
       const sy = 1 + Math.sin(u * Math.PI) * 0.06
-      catPose = {sheet: images.sleep ? 'sleep' : 'rest', tile: 0, face: null, x: state.currentX, translateY: hop, sx, sy}
+      catPose = {
+        sheet: images.sleep ? 'sleep' : 'rest',
+        tile: 0,
+        face: null,
+        x: state.currentX,
+        translateY: hop,
+        sx,
+        sy,
+        alpha: images.sleep ? Math.max(0, 1 - ease * 1.15) : 1,
+        blendTo: images.sleep ? {
+          sheet: 'rest',
+          tile: 0,
+          alpha: ease,
+          translateY: hop * 0.6 + (1 - ease) * 6,
+          sx: 1 + (1 - ease) * 0.03,
+          sy: 1 - (1 - ease) * 0.05,
+        } : null,
+      }
       spiritPose = reactiveSpiritPose({
         tSec: now / 1000,
         mode: 'greet',
@@ -523,6 +541,42 @@ function frame(now) {
         leftX,
       })
       if (s.done) {
+        state.subPhase = images.sleep ? 'sitToSleep' : 'sleepLoop'
+        state.clipMs = 0
+        state.stateElapsedMs = 0
+      }
+    } else if (state.subPhase === 'sitToSleep') {
+      // Smooth cushion-drop + cross-fade from standing rest end-frame into seated dozing pose
+      const u = Math.min(1, state.clipMs / 620)
+      const ease = 0.5 - 0.5 * Math.cos(Math.PI * u)
+      const settle = Math.sin(u * Math.PI) * 3.5 * (1 - u * 0.4)
+      const lastRestIdx = Math.max(0, manifest.clips.rest.length - 1)
+      catPose = {
+        sheet: 'rest',
+        tile: lastRestIdx,
+        face: null,
+        x: leftX,
+        translateY: ease * 10,
+        sx: 1 + ease * 0.04,
+        sy: 1 - ease * 0.09,
+        alpha: Math.max(0, 1 - Math.min(1, u * 1.18)),
+        blendTo: {
+          sheet: 'sleep',
+          tile: 0,
+          alpha: Math.max(0, Math.min(1, (u - 0.14) / 0.72)),
+          translateY: (1 - ease) * -8 + settle,
+          sx: 1 + (1 - ease) * -0.02 + (settle > 0 ? 0.016 : 0),
+          sy: 1 + (1 - ease) * 0.04 - (settle > 0 ? 0.024 : 0),
+        },
+      }
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'rest',
+        anchorX: leftX,
+        stateElapsedSec: u * 0.7,
+        leftX,
+      })
+      if (u >= 1) {
         state.subPhase = 'sleepLoop'
         state.clipMs = 0
         state.stateElapsedMs = 0
@@ -617,17 +671,42 @@ function frame(now) {
   const lift = Math.max(0, -catPose.translateY) / 33
   drawFloorGlow(catPose.x, lift)
 
-  const catLeft = catPose.x - LOGICAL_CELL / 2
-  const catTop = RAIL_Y - LOGICAL_CELL + catPose.translateY + 4
-  if (catPose.sx !== undefined || catPose.sy !== undefined) {
+  const drawLayeredSprite = (sheet, tile, face, ty, sx, sy, alpha = 1) => {
+    if (alpha <= 0.005) return
     ctx.save()
-    ctx.translate(catPose.x, RAIL_Y + catPose.translateY)
-    ctx.scale(catPose.sx ?? 1, catPose.sy ?? 1)
-    ctx.translate(-catPose.x, -(RAIL_Y + catPose.translateY))
-    drawSprite(catPose.sheet, catPose.tile, catLeft, catTop, LOGICAL_CELL)
-    drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
+    ctx.translate(catPose.x, RAIL_Y + ty)
+    ctx.scale(sx, sy)
+    ctx.translate(-catPose.x, -(RAIL_Y + ty))
+    drawSprite(sheet, tile, catPose.x - LOGICAL_CELL / 2, RAIL_Y - LOGICAL_CELL + ty + 4, LOGICAL_CELL)
+    drawWalkFace(face, catPose.x - LOGICAL_CELL / 2, RAIL_Y - LOGICAL_CELL + ty + 4, LOGICAL_CELL)
     ctx.restore()
+  }
+
+  if (catPose.blendTo || catPose.sx !== undefined || catPose.sy !== undefined || catPose.alpha !== undefined) {
+    drawLayeredSprite(
+      catPose.sheet,
+      catPose.tile,
+      catPose.face,
+      catPose.translateY,
+      catPose.sx ?? 1,
+      catPose.sy ?? 1,
+      catPose.alpha ?? 1
+    )
+    if (catPose.blendTo) {
+      drawLayeredSprite(
+        catPose.blendTo.sheet,
+        catPose.blendTo.tile,
+        catPose.blendTo.face ?? null,
+        catPose.blendTo.translateY ?? 0,
+        catPose.blendTo.sx ?? 1,
+        catPose.blendTo.sy ?? 1,
+        catPose.blendTo.alpha ?? 1
+      )
+    }
   } else {
+    const catLeft = catPose.x - LOGICAL_CELL / 2
+    const catTop = RAIL_Y - LOGICAL_CELL + catPose.translateY + 4
     drawSprite(catPose.sheet, catPose.tile, catLeft, catTop, LOGICAL_CELL)
     drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
   }
