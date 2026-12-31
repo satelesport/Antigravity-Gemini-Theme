@@ -535,7 +535,11 @@ function frame(now) {
   drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
   ctx.restore()
 
-  // Update vector Star Spirit SVG
+  // Update vector Star Spirit SVG (match cat canvas scale around xMidYMax anchor)
+  const sv = state.scale
+  const stx = (STAGE_W * (1 - sv)) / 2
+  const sty = STAGE_H * (1 - sv)
+  spiritRoot.setAttribute('transform', `translate(${stx.toFixed(2)} ${sty.toFixed(2)}) scale(${sv.toFixed(4)})`)
   spiritRoot.innerHTML = renderSpiritGroup(spiritPose, RAIL_Y)
 }
 
