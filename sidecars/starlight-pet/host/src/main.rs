@@ -257,7 +257,7 @@ fn main() {
                     .and_then(|p| fs::metadata(p).ok()?.modified().ok());
                 let mut last_state_mtime: Option<SystemTime> = None;
                 let mut last_hook_event = Instant::now();
-                let mut hook_mode = String::from("patrol");
+                let mut hook_mode = String::from("rest");
                 let mut last_emitted: Option<PetStatePayload> = None;
                 let mut last_rect: Option<(i32, i32, u32, u32)> = None;
                 let mut is_shown = false;
@@ -298,8 +298,8 @@ fn main() {
                             }
                         }
 
-                        if hook_mode == "working" && last_hook_event.elapsed() > Duration::from_secs(45) {
-                            hook_mode = "patrol".into();
+                        if hook_mode == "working" && last_hook_event.elapsed() > Duration::from_secs(90) {
+                            hook_mode = "returnRest".into();
                         }
                     }
 

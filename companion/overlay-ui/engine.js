@@ -14,6 +14,8 @@ const STAGE_W = 840
 const STAGE_H = 210
 const RAIL_Y = 198
 const LOGICAL_CELL = 148
+const LEFT_X = 220
+const MID_X = 420
 
 const params = new URLSearchParams(location.search)
 const IS_PREVIEW = params.get('preview') === '1'
@@ -47,12 +49,16 @@ const images = {}
 
 // Live engine state
 const state = {
-  mode: 'patrol',        // 'patrol' | 'working' | 'celebrate' | 'greet' | 'rest'
-  subPhase: 'loop',      // for 'working': 'enter' -> 'loop' -> 'exit'
+  mode: 'patrol',        // 'patrol' | 'working' | 'returnRest' | 'celebrate' | 'greet' | 'rest'
+  subPhase: 'loop',      // working: walkTo->enter->loop->exit | returnRest: walkBack->restOnce->peaceOnce->restLoop
   pendingMode: null,
   theme: 'dark',         // 'dark' | 'light'
   scale: 1.0,
-  anchorX: 520,          // resting/working x on stage (out of 840)
+  currentX: LEFT_X,      // live horizontal position on stage (out of 840)
+  walkStartX: LEFT_X,
+  walkTargetX: LEFT_X,
+  walkDurMs: 2200,
+  anchorX: MID_X,        // working x on stage (center of stage/composer)
   patrolMs: 0,
   clipMs: 0,
   stateElapsedMs: 0,
@@ -120,6 +126,97 @@ function buildPatrolTimeline(m) {
 }
 
 let patrolTimeline = null
+let walkOutTimeline = null
+let walkBackTimeline = null
+
+function buildWalkTimeline(frames, isBack) {
+  const events = []
+  let ms = 0
+  for (const f of frames) {
+    const dur = f.ms
+    const prog = Math.min(1, Math.max(0, (isBack ? -f.x : f.x) / 400))
+    if (!isBack && f.walk !== undefined) {
+      const col = f.walk % 16, row = Math.floor(f.walk / 16)
+      events.push({start: ms, end: ms + dur, dur, prog, sheet: 'walkPoses', tile: col, face: {col, row}})
+    } else {
+      events.push({start: ms, end: ms + dur, dur, prog, sheet: 'turn', tile: f.tile, face: null})
+    }
+    ms += dur
+  }
+  return {events, totalMs: ms}
+}
+
+function sampleWalkTimeline(tl, ms, durMs, startX, targetX) {
+  const u = Math.min(1, Math.max(0, ms / Math.max(1, durMs)))
+  const t = Math.min(tl.totalMs - 1, u * tl.totalMs)
+  const evs = tl.events
+  let lo = 0, hi = evs.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (evs[mid].end <= t) lo = mid + 1
+    else hi = mid
+  }
+  const cur = evs[lo]
+  const next = evs[Math.min(evs.length - 1, lo + 1)]
+  const frac = cur.dur > 0 ? Math.min(1, Math.max(0, (t - cur.start) / cur.dur)) : 0
+  const prog = cur.prog + (next.prog - cur.prog) * frac
+  return {
+    sheet: cur.sheet,
+    tile: cur.tile,
+    face: cur.face,
+    x: startX + (targetX - startX) * prog,
+    translateY: 0,
+    done: ms >= durMs,
+  }
+}
+
+function beginWalk(nextMode, targetX, walkPhase) {
+  state.mode = nextMode
+  state.pendingMode = null
+  state.clipMs = 0
+  state.stateElapsedMs = 0
+  state.walkStartX = state.currentX
+  state.walkTargetX = targetX
+  const dist = Math.abs(targetX - state.currentX)
+  state.walkDurMs = Math.round(3960 * Math.min(1, Math.max(0.55, dist / 360)))
+  state.subPhase = walkPhase
+}
+
+function enterModeNow(nextMode) {
+  state.pendingMode = null
+  state.clipMs = 0
+  state.stateElapsedMs = 0
+  if (nextMode === 'working') {
+    if (state.currentX < MID_X - 12) {
+      beginWalk('working', MID_X, 'walkTo')
+    } else if (state.currentX > MID_X + 12) {
+      // Coming from right side during patrol -> just start working smoothly
+      state.mode = 'working'
+      state.subPhase = 'enter'
+    } else {
+      state.mode = 'working'
+      state.subPhase = 'enter'
+    }
+  } else if (nextMode === 'returnRest') {
+    if (state.currentX > LEFT_X + 12) {
+      beginWalk('returnRest', LEFT_X, 'walkBack')
+    } else {
+      state.mode = 'returnRest'
+      state.subPhase = 'restOnce'
+    }
+  } else if (nextMode === 'rest') {
+    if (state.currentX > LEFT_X + 12 && !state.manualLock) {
+      beginWalk('returnRest', LEFT_X, 'walkBack')
+    } else {
+      state.mode = 'rest'
+      state.subPhase = 'loop'
+    }
+  } else {
+    state.mode = nextMode
+    state.subPhase = 'loop'
+  }
+  updateHudButtons()
+}
 
 function samplePatrol(ms) {
   const t = ((ms % patrolTimeline.totalMs) + patrolTimeline.totalMs) % patrolTimeline.totalMs
@@ -164,19 +261,14 @@ export function setPetMode(nextMode, {manual = false} = {}) {
   if (nextMode === state.mode && !state.pendingMode) return
 
   // Graceful sit/stand transitions around `working`
-  if (state.mode === 'working' && state.subPhase === 'loop' && nextMode !== 'working') {
+  if (state.mode === 'working' && (state.subPhase === 'loop' || state.subPhase === 'enter') && nextMode !== 'working') {
     state.subPhase = 'exit'
     state.pendingMode = nextMode
     state.clipMs = 0
     return
   }
 
-  state.mode = nextMode
-  state.pendingMode = null
-  state.clipMs = 0
-  state.stateElapsedMs = 0
-  state.subPhase = nextMode === 'working' ? 'enter' : 'loop'
-  updateHudButtons()
+  enterModeNow(nextMode)
 }
 
 function updateHudButtons() {
@@ -263,11 +355,25 @@ function frame(now) {
     spiritPose = patrolSpiritPose(state.patrolMs)
   } else if (state.mode === 'working') {
     const tClip = manifest.clips.typing
-    const anchorX = state.anchorX
-    if (state.subPhase === 'enter') {
+    if (state.subPhase === 'walkTo') {
+      const s = sampleWalkTimeline(walkOutTimeline, state.clipMs, state.walkDurMs, state.walkStartX, state.walkTargetX)
+      catPose = {sheet: s.sheet, tile: s.tile, face: s.face, x: s.x, translateY: 0}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'walking',
+        anchorX: s.x,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+        walkDir: 1,
+      })
+      if (s.done) {
+        state.currentX = state.walkTargetX
+        state.subPhase = 'enter'
+        state.clipMs = 0
+      }
+    } else if (state.subPhase === 'enter') {
       const enterDurs = tClip.nativeDurs.slice(0, tClip.enterEnd)
       const s = sampleClip(enterDurs, state.clipMs, false)
-      catPose = {sheet: 'typing', tile: s.index, face: null, x: anchorX, translateY: 0}
+      catPose = {sheet: 'typing', tile: s.index, face: null, x: MID_X, translateY: 0}
       if (s.done) {
         state.subPhase = 'loop'
         state.clipMs = 0
@@ -275,67 +381,121 @@ function frame(now) {
     } else if (state.subPhase === 'loop') {
       const loopDurs = tClip.nativeDurs.slice(tClip.loopStart, tClip.loopEnd)
       const s = sampleClip(loopDurs, state.clipMs, true)
-      catPose = {sheet: 'typing', tile: tClip.loopStart + s.index, face: null, x: anchorX, translateY: 0}
+      catPose = {sheet: 'typing', tile: tClip.loopStart + s.index, face: null, x: MID_X, translateY: 0}
     } else if (state.subPhase === 'exit') {
       const exitDurs = tClip.nativeDurs.slice(tClip.loopEnd)
       const s = sampleClip(exitDurs, state.clipMs, false)
-      catPose = {sheet: 'typing', tile: tClip.loopEnd + s.index, face: null, x: anchorX, translateY: 0}
+      catPose = {sheet: 'typing', tile: tClip.loopEnd + s.index, face: null, x: state.currentX, translateY: 0}
       if (s.done) {
-        const next = state.pendingMode || 'patrol'
-        state.pendingMode = null
-        state.mode = next
-        state.subPhase = 'loop'
-        state.clipMs = 0
-        state.stateElapsedMs = 0
-        updateHudButtons()
+        const next = state.pendingMode || 'returnRest'
+        enterModeNow(next)
       }
     }
-    spiritPose = reactiveSpiritPose({
-      tSec: now / 1000,
-      mode: 'working',
-      anchorX,
-      stateElapsedSec: state.stateElapsedMs / 1000,
-    })
+    if (!spiritPose) {
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'working',
+        anchorX: catPose.x,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+      })
+    }
+  } else if (state.mode === 'returnRest') {
+    if (state.subPhase === 'walkBack') {
+      const s = sampleWalkTimeline(walkBackTimeline, state.clipMs, state.walkDurMs, state.walkStartX, state.walkTargetX)
+      catPose = {sheet: s.sheet, tile: s.tile, face: s.face, x: s.x, translateY: 0}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'walking',
+        anchorX: s.x,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+        walkDir: -1,
+      })
+      if (s.done) {
+        state.currentX = state.walkTargetX
+        state.subPhase = 'restOnce'
+        state.clipMs = 0
+        state.stateElapsedMs = 0
+      }
+    } else if (state.subPhase === 'restOnce') {
+      const s = sampleClip(manifest.clips.rest, state.clipMs, false)
+      catPose = {sheet: 'rest', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'rest',
+        anchorX: LEFT_X,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+      })
+      if (s.done) {
+        state.subPhase = 'peaceOnce'
+        state.clipMs = 0
+        state.stateElapsedMs = 0
+      }
+    } else if (state.subPhase === 'peaceOnce') {
+      const s = sampleClip(manifest.clips.peace, state.clipMs, false)
+      catPose = {sheet: 'peace', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'greet',
+        anchorX: LEFT_X,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+      })
+      if (s.done) {
+        state.subPhase = 'restLoop'
+        state.clipMs = 0
+        state.stateElapsedMs = 0
+      }
+    } else {
+      const s = sampleClip(manifest.clips.rest, state.clipMs, true)
+      catPose = {sheet: 'rest', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'rest',
+        anchorX: LEFT_X,
+        stateElapsedSec: 1.0,
+      })
+    }
   } else if (state.mode === 'celebrate') {
     const s = sampleClip(manifest.clips.celebrate, state.clipMs, false)
-    catPose = {sheet: 'celebrate', tile: s.index, face: null, x: state.anchorX, translateY: s.translateY}
+    catPose = {sheet: 'celebrate', tile: s.index, face: null, x: state.currentX, translateY: s.translateY}
     spiritPose = reactiveSpiritPose({
       tSec: now / 1000,
       mode: 'celebrate',
-      anchorX: state.anchorX,
+      anchorX: state.currentX,
       stateElapsedSec: state.stateElapsedMs / 1000,
     })
     if (s.done && !state.manualLock) {
-      setPetMode('patrol')
+      setPetMode('returnRest')
     } else if (s.done) {
       state.clipMs = 0
       state.stateElapsedMs = 0
     }
   } else if (state.mode === 'greet') {
     const s = sampleClip(manifest.clips.peace, state.clipMs, false)
-    catPose = {sheet: 'peace', tile: s.index, face: null, x: state.anchorX, translateY: s.translateY}
+    catPose = {sheet: 'peace', tile: s.index, face: null, x: state.currentX, translateY: s.translateY}
     spiritPose = reactiveSpiritPose({
       tSec: now / 1000,
       mode: 'greet',
-      anchorX: state.anchorX,
+      anchorX: state.currentX,
       stateElapsedSec: state.stateElapsedMs / 1000,
     })
     if (s.done && !state.manualLock) {
-      setPetMode('patrol')
+      setPetMode('rest')
     } else if (s.done) {
       state.clipMs = 0
       state.stateElapsedMs = 0
     }
   } else if (state.mode === 'rest') {
     const s = sampleClip(manifest.clips.rest, state.clipMs, true)
-    catPose = {sheet: 'rest', tile: s.index, face: null, x: state.anchorX, translateY: s.translateY}
+    catPose = {sheet: 'rest', tile: s.index, face: null, x: state.currentX, translateY: s.translateY}
     spiritPose = reactiveSpiritPose({
       tSec: now / 1000,
       mode: 'rest',
-      anchorX: state.anchorX,
+      anchorX: state.currentX,
       stateElapsedSec: state.stateElapsedMs / 1000,
     })
   }
+
+  state.currentX = catPose.x
 
   // Render HiDPI Canvas aligned with SVG viewBox (xMidYMax meet)
   resizeCanvas()
@@ -419,6 +579,10 @@ async function boot() {
     )
 
     patrolTimeline = buildPatrolTimeline(manifest)
+    walkOutTimeline = buildWalkTimeline(manifest.clips.patrolOut, false)
+    walkBackTimeline = buildWalkTimeline(manifest.clips.patrolBack, true)
+    state.mode = 'rest'
+    state.currentX = LEFT_X
     hostLog(`HD Ready: ${Object.keys(images).length} sheets loaded (${patrolTimeline.events.length} patrol events)`)
     if (statusEl) {
       statusEl.textContent = `HD Ready · 222×222px · 60fps Vector Spirit`

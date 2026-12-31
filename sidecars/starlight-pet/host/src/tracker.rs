@@ -38,8 +38,8 @@ pub mod platform {
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ControlTypePropertyId,
-        UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+        CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ComboBoxControlTypeId,
+        UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
@@ -100,10 +100,13 @@ pub mod platform {
             if let Some(comp) = self.cached_composer {
                 let comp_w = (comp.right - comp.left).clamp(320, 960);
                 let pad_x = ((comp.right - comp.left) - comp_w) / 2;
+                // Slightly raise rim_y so paws rest on the outer composer card border
+                // rather than the inner text box line (e.g. Chromium ComboBox padding).
+                let card_pad = ((win_h as f32) * 0.012).round().clamp(10.0, 20.0) as i32;
                 return Some(AnchorRect {
                     hwnd: hwnd_raw,
                     x: comp.left + pad_x,
-                    rim_y: comp.top,
+                    rim_y: comp.top - card_pad,
                     width: comp_w,
                     focused,
                 });
@@ -113,7 +116,8 @@ pub mod platform {
             let stage_w = ((win_w as f32 * 0.50) as i32).clamp(440, 800);
             let center_x = win_rect.left + win_w / 2;
             let x = (center_x - stage_w / 2).clamp(win_rect.left + 20, win_rect.right - stage_w - 20);
-            let rim_y = win_rect.bottom - 108;
+            let fallback_offset = ((win_h as f32) * 0.13).round().clamp(108.0, 210.0) as i32;
+            let rim_y = win_rect.bottom - fallback_offset;
             Some(AnchorRect {
                 hwnd: hwnd_raw,
                 x,
@@ -139,7 +143,14 @@ pub mod platform {
                         &VARIANT::from(UIA_DocumentControlTypeId.0 as i32),
                     )
                     .ok()?;
-                let cond = uia.CreateOrCondition(&edit_cond, &doc_cond).ok()?;
+                let combo_cond = uia
+                    .CreatePropertyCondition(
+                        UIA_ControlTypePropertyId,
+                        &VARIANT::from(UIA_ComboBoxControlTypeId.0 as i32),
+                    )
+                    .ok()?;
+                let edit_or_doc = uia.CreateOrCondition(&edit_cond, &doc_cond).ok()?;
+                let cond = uia.CreateOrCondition(&edit_or_doc, &combo_cond).ok()?;
                 let list = root.FindAll(TreeScope_Descendants, &cond).ok()?;
                 let count = list.Length().ok()?;
 
@@ -151,7 +162,7 @@ pub mod platform {
                 let mut best_score: i32 = i32::MIN;
 
                 // Cap traversal to keep CPU tiny on dense accessibility trees
-                for i in 0..count.min(48) {
+                for i in 0..count.min(256) {
                     let Ok(el) = list.GetElement(i) else { continue };
                     let Ok(r) = el.CurrentBoundingRectangle() else { continue };
                     let w = r.right - r.left;

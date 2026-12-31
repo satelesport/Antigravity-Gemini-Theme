@@ -91,20 +91,23 @@ export function patrolSpiritPose(ms) {
   }
 }
 
-export function reactiveSpiritPose({tSec, mode, anchorX, stateElapsedSec}) {
+export function reactiveSpiritPose({tSec, mode, anchorX, stateElapsedSec, walkDir = 0}) {
   const t = tSec
   const float = cos(tau * t / 1.8)
   const beat = sin(tau * t / 0.9)
   const flutter = sin(tau * t / 0.36)
   const blink = (t % 3.4) < 0.11
 
-  let x = anchorX - 108 + 7 * sin(tau * t / 3.2)
+  let x = anchorX + (walkDir < 0 ? 104 : -108) + 7 * sin(tau * t / 3.2)
   let head = 58 + 10 * sin(tau * t / 1.6)
-  let dash = 0, excited = 0, cheer = 0, sleep = 0, surprise = 0, wave = 0, glance = 0
-  let face = 1
+  let dash = walkDir, excited = 0, cheer = 0, sleep = 0, surprise = 0, wave = 0, glance = 0
+  let face = walkDir < 0 ? -1 : 1
   let hearts = []
 
-  if (mode === 'working') {
+  if (mode === 'walking') {
+    head = 58 + 14 * sin(tau * t / 1.0)
+    x = anchorX + (walkDir < 0 ? 104 : -104)
+  } else if (mode === 'working') {
     glance = 0.65 + 0.35 * sin(tau * t / 4.0)
     const periodicCheer = (t % 5.5) > 4.2 && (t % 5.5) < 5.1 ? 1 : 0
     cheer = periodicCheer

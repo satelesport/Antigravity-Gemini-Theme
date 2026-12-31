@@ -1,10 +1,11 @@
 /**
  * Ultra-fast, zero-dependency Antigravity Lifecycle Hook reporter.
  *
- * Reads the official hook payload on stdin, maps the event to a high-level pet
- * mood (`greet` | `working` | `celebrate` | `patrol`), atomically writes
- * `$PLUGIN_DATA/state.json`, and emits `{}` on stdout so it never blocks or
- * alters agent execution.
+ * Maps events to the smooth companion state machine:
+ *   - SessionStart: greet (peace once at left, then rest)
+ *   - PreInvocation / PreToolUse / PostToolUse: working (walk left->center, type)
+ *   - Stop (completed): returnRest (stand up -> patrolBack -> rest -> peace -> rest loop)
+ *   - Stop (canceled/error): rest (loop on left)
  */
 import {mkdirSync, renameSync, writeFileSync} from 'node:fs'
 import os from 'node:os'
@@ -25,7 +26,7 @@ process.stdin.on('end', () => {
       state = 'working'
     } else if (event === 'Stop') {
       const canceled = payload.terminationReason === 'USER_CANCELED' || Boolean(payload.error)
-      state = canceled ? 'patrol' : 'celebrate'
+      state = canceled ? 'rest' : 'returnRest'
     }
 
     if (state) {
