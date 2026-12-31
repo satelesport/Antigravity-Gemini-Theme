@@ -575,7 +575,7 @@ function frame(now) {
         tSec: now / 1000,
         mode: 'rest',
         anchorX: leftX,
-        stateElapsedSec: u * 0.7,
+        stateElapsedSec: 1.0,
         leftX,
       })
       if (u >= 1) {
