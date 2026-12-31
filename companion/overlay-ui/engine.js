@@ -383,6 +383,8 @@ function drawSleepZzz(centerX, nowSec) {
   ctx.restore()
 }
 
+const SLEEP_DROP_Y = 8
+
 let lastNow = performance.now()
 function frame(now) {
   requestAnimationFrame(frame)
@@ -416,7 +418,7 @@ function frame(now) {
         tile: 0,
         face: null,
         x: state.currentX,
-        translateY: hop,
+        translateY: hop + (images.sleep ? SLEEP_DROP_Y * (1 - ease) : 0),
         sx,
         sy,
         alpha: images.sleep ? Math.max(0, 1 - ease * 1.15) : 1,
@@ -564,7 +566,7 @@ function frame(now) {
           sheet: 'sleep',
           tile: 0,
           alpha: Math.max(0, Math.min(1, (u - 0.14) / 0.72)),
-          translateY: (1 - ease) * -8 + settle,
+          translateY: (1 - ease) * -8 + ease * SLEEP_DROP_Y + settle,
           sx: 1 + (1 - ease) * -0.02 + (settle > 0 ? 0.016 : 0),
           sy: 1 + (1 - ease) * 0.04 - (settle > 0 ? 0.024 : 0),
         },
@@ -589,7 +591,7 @@ function frame(now) {
           tile: 0,
           face: null,
           x: leftX,
-          translateY: 0,
+          translateY: SLEEP_DROP_Y,
           sx: 1 - 0.012 * breath,
           sy: 1 + 0.022 * breath,
           zzz: true,
