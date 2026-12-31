@@ -41,8 +41,21 @@ const ctx = catCanvas.getContext('2d')
 const statusEl = document.getElementById('preview-status')
 
 spiritSvg.setAttribute('viewBox', `0 0 ${STAGE_W} ${STAGE_H}`)
+spiritSvg.style.overflow = 'visible'
 spiritSvg.innerHTML = `${SPIRIT_DEFS}<g id="spirit-root"></g>`
 const spiritRoot = spiritSvg.querySelector('#spirit-root')
+
+function computeDynamicLeftX() {
+  const cw = catCanvas.width
+  const ch = catCanvas.height
+  if (cw < 10 || ch < 10) return LEFT_X
+  const fit = Math.min(cw / STAGE_W, ch / STAGE_H)
+  const effScale = fit * state.scale
+  if (effScale <= 0) return LEFT_X
+  const offsetX = (cw - STAGE_W * effScale) / 2
+  // Keep cat flush near the actual left edge of the composer window regardless of scale
+  return Math.round(Math.min(LEFT_X, Math.max(-360, -offsetX / effScale + 58)))
+}
 
 let manifest = null
 const images = {}
@@ -198,7 +211,8 @@ function enterModeNow(nextMode) {
       state.subPhase = 'enter'
     }
   } else if (nextMode === 'returnRest') {
-    if (state.currentX > LEFT_X + 12) {
+    const lx = computeDynamicLeftX()
+    if (state.currentX > lx + 12) {
       state.mode = 'returnRest'
       state.subPhase = 'celebrateOnce'
     } else {
@@ -206,8 +220,9 @@ function enterModeNow(nextMode) {
       state.subPhase = 'restOnce'
     }
   } else if (nextMode === 'rest') {
-    if (state.currentX > LEFT_X + 12 && !state.manualLock) {
-      beginWalk('returnRest', LEFT_X, 'walkBack')
+    const lx = computeDynamicLeftX()
+    if (state.currentX > lx + 12 && !state.manualLock) {
+      beginWalk('returnRest', lx, 'walkBack')
     } else {
       state.mode = 'rest'
       state.subPhase = 'loop'
@@ -347,6 +362,9 @@ function frame(now) {
   state.clipMs += dt
   state.stateElapsedMs += dt
 
+  resizeCanvas()
+  const leftX = computeDynamicLeftX()
+
   let catPose = null
   let spiritPose = null
 
@@ -365,6 +383,7 @@ function frame(now) {
         anchorX: s.x,
         stateElapsedSec: state.stateElapsedMs / 1000,
         walkDir: 1,
+        leftX,
       })
       if (s.done) {
         state.currentX = state.walkTargetX
@@ -409,9 +428,10 @@ function frame(now) {
         mode: 'celebrate',
         anchorX: state.currentX,
         stateElapsedSec: state.stateElapsedMs / 1000,
+        leftX,
       })
       if (s.done) {
-        beginWalk('returnRest', LEFT_X, 'walkBack')
+        beginWalk('returnRest', leftX, 'walkBack')
       }
     } else if (state.subPhase === 'walkBack') {
       const s = sampleWalkTimeline(walkBackTimeline, state.clipMs, state.walkDurMs, state.walkStartX, state.walkTargetX)
@@ -422,6 +442,7 @@ function frame(now) {
         anchorX: s.x,
         stateElapsedSec: state.stateElapsedMs / 1000,
         walkDir: -1,
+        leftX,
       })
       if (s.done) {
         state.currentX = state.walkTargetX
@@ -431,12 +452,13 @@ function frame(now) {
       }
     } else if (state.subPhase === 'restOnce') {
       const s = sampleClip(manifest.clips.rest, state.clipMs, false)
-      catPose = {sheet: 'rest', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
       spiritPose = reactiveSpiritPose({
         tSec: now / 1000,
         mode: 'rest',
-        anchorX: LEFT_X,
+        anchorX: leftX,
         stateElapsedSec: state.stateElapsedMs / 1000,
+        leftX,
       })
       if (s.done) {
         state.subPhase = 'peaceOnce'
@@ -445,12 +467,13 @@ function frame(now) {
       }
     } else if (state.subPhase === 'peaceOnce') {
       const s = sampleClip(manifest.clips.peace, state.clipMs, false)
-      catPose = {sheet: 'peace', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      catPose = {sheet: 'peace', tile: s.index, face: null, x: leftX, translateY: s.translateY}
       spiritPose = reactiveSpiritPose({
         tSec: now / 1000,
         mode: 'greet',
-        anchorX: LEFT_X,
+        anchorX: leftX,
         stateElapsedSec: state.stateElapsedMs / 1000,
+        leftX,
       })
       if (s.done) {
         state.subPhase = 'restLoop'
@@ -459,12 +482,13 @@ function frame(now) {
       }
     } else {
       const s = sampleClip(manifest.clips.rest, state.clipMs, true)
-      catPose = {sheet: 'rest', tile: s.index, face: null, x: LEFT_X, translateY: s.translateY}
+      catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
       spiritPose = reactiveSpiritPose({
         tSec: now / 1000,
         mode: 'rest',
-        anchorX: LEFT_X,
+        anchorX: leftX,
         stateElapsedSec: 1.0,
+        leftX,
       })
     }
   } else if (state.mode === 'celebrate') {
@@ -475,6 +499,7 @@ function frame(now) {
       mode: 'celebrate',
       anchorX: state.currentX,
       stateElapsedSec: state.stateElapsedMs / 1000,
+      leftX,
     })
     if (s.done && !state.manualLock) {
       setPetMode('returnRest')
@@ -490,6 +515,7 @@ function frame(now) {
       mode: 'greet',
       anchorX: state.currentX,
       stateElapsedSec: state.stateElapsedMs / 1000,
+      leftX,
     })
     if (s.done && !state.manualLock) {
       setPetMode('rest')
@@ -498,20 +524,21 @@ function frame(now) {
       state.stateElapsedMs = 0
     }
   } else if (state.mode === 'rest') {
+    const rx = state.manualLock ? state.currentX : leftX
     const s = sampleClip(manifest.clips.rest, state.clipMs, true)
-    catPose = {sheet: 'rest', tile: s.index, face: null, x: state.currentX, translateY: s.translateY}
+    catPose = {sheet: 'rest', tile: s.index, face: null, x: rx, translateY: s.translateY}
     spiritPose = reactiveSpiritPose({
       tSec: now / 1000,
       mode: 'rest',
-      anchorX: state.currentX,
+      anchorX: rx,
       stateElapsedSec: state.stateElapsedMs / 1000,
+      leftX,
     })
   }
 
   state.currentX = catPose.x
 
   // Render HiDPI Canvas aligned with SVG viewBox (xMidYMax meet)
-  resizeCanvas()
   const cw = catCanvas.width
   const ch = catCanvas.height
   ctx.clearRect(0, 0, cw, ch)
