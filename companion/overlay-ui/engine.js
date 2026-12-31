@@ -200,10 +200,14 @@ function enterModeNow(nextMode) {
   state.clipMs = 0
   state.stateElapsedMs = 0
   if (nextMode === 'working') {
-    if (state.currentX < MID_X - 12) {
+    if (state.mode === 'returnRest' && state.subPhase === 'sleepLoop') {
+      state.mode = 'working'
+      state.subPhase = 'wakeUp'
+      state.clipMs = 0
+      state.stateElapsedMs = 0
+    } else if (state.currentX < MID_X - 12) {
       beginWalk('working', MID_X, 'walkTo')
     } else if (state.currentX > MID_X + 12) {
-      // Coming from right side during patrol -> just start working smoothly
       state.mode = 'working'
       state.subPhase = 'enter'
     } else {
@@ -217,15 +221,15 @@ function enterModeNow(nextMode) {
       state.subPhase = 'celebrateOnce'
     } else {
       state.mode = 'returnRest'
-      state.subPhase = 'restOnce'
+      state.subPhase = 'peaceOnce'
     }
   } else if (nextMode === 'rest') {
     const lx = computeDynamicLeftX()
     if (state.currentX > lx + 12 && !state.manualLock) {
       beginWalk('returnRest', lx, 'walkBack')
     } else {
-      state.mode = 'rest'
-      state.subPhase = 'loop'
+      state.mode = 'returnRest'
+      state.subPhase = 'sleepLoop'
     }
   } else {
     state.mode = nextMode
@@ -352,6 +356,33 @@ function drawFloorGlow(centerX, lift) {
   ctx.restore()
 }
 
+function drawSleepZzz(centerX, nowSec) {
+  const isLight = state.theme === 'light'
+  const items = [
+    {phase: 0.0, size: 10, dx: 24, dy0: -92},
+    {phase: 0.33, size: 13, dx: 34, dy0: -98},
+    {phase: 0.66, size: 16, dx: 44, dy0: -104},
+  ]
+  ctx.save()
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (const it of items) {
+    const u = ((nowSec * 0.42) + it.phase) % 1
+    const alpha = Math.sin(u * Math.PI) * (isLight ? 0.85 : 0.92)
+    const x = centerX + it.dx + Math.sin(u * Math.PI * 2) * 5 + u * 10
+    const y = RAIL_Y + it.dy0 - u * 44
+    const sz = it.size * (0.85 + u * 0.25)
+    ctx.font = `700 ${sz.toFixed(1)}px system-ui, -apple-system, Segoe UI, sans-serif`
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
+    ctx.lineWidth = 3
+    ctx.strokeStyle = isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(15, 18, 38, 0.85)'
+    ctx.strokeText('z', x, y)
+    ctx.fillStyle = isLight ? '#6d5ce7' : '#d8c8ff'
+    ctx.fillText('z', x, y)
+  }
+  ctx.restore()
+}
+
 let lastNow = performance.now()
 function frame(now) {
   requestAnimationFrame(frame)
@@ -374,7 +405,23 @@ function frame(now) {
     spiritPose = patrolSpiritPose(state.patrolMs)
   } else if (state.mode === 'working') {
     const tClip = manifest.clips.typing
-    if (state.subPhase === 'walkTo') {
+    if (state.subPhase === 'wakeUp') {
+      const u = Math.min(1, state.clipMs / 320)
+      const hop = -Math.sin(u * Math.PI) * 14
+      const sx = 1 - Math.sin(u * Math.PI) * 0.04
+      const sy = 1 + Math.sin(u * Math.PI) * 0.06
+      catPose = {sheet: images.sleep ? 'sleep' : 'rest', tile: 0, face: null, x: state.currentX, translateY: hop, sx, sy}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'greet',
+        anchorX: state.currentX,
+        stateElapsedSec: u * 0.35,
+        leftX,
+      })
+      if (u >= 1) {
+        beginWalk('working', MID_X, 'walkTo')
+      }
+    } else if (state.subPhase === 'walkTo') {
       const s = sampleWalkTimeline(walkOutTimeline, state.clipMs, state.walkDurMs, state.walkStartX, state.walkTargetX)
       catPose = {sheet: s.sheet, tile: s.tile, face: s.face, x: s.x, translateY: 0}
       spiritPose = reactiveSpiritPose({
@@ -446,21 +493,6 @@ function frame(now) {
       })
       if (s.done) {
         state.currentX = state.walkTargetX
-        state.subPhase = 'restOnce'
-        state.clipMs = 0
-        state.stateElapsedMs = 0
-      }
-    } else if (state.subPhase === 'restOnce') {
-      const s = sampleClip(manifest.clips.rest, state.clipMs, false)
-      catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
-      spiritPose = reactiveSpiritPose({
-        tSec: now / 1000,
-        mode: 'rest',
-        anchorX: leftX,
-        stateElapsedSec: state.stateElapsedMs / 1000,
-        leftX,
-      })
-      if (s.done) {
         state.subPhase = 'peaceOnce'
         state.clipMs = 0
         state.stateElapsedMs = 0
@@ -476,13 +508,42 @@ function frame(now) {
         leftX,
       })
       if (s.done) {
-        state.subPhase = 'restLoop'
+        state.subPhase = 'restOnce'
+        state.clipMs = 0
+        state.stateElapsedMs = 0
+      }
+    } else if (state.subPhase === 'restOnce') {
+      const s = sampleClip(manifest.clips.rest, state.clipMs, false)
+      catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'rest',
+        anchorX: leftX,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+        leftX,
+      })
+      if (s.done) {
+        state.subPhase = 'sleepLoop'
         state.clipMs = 0
         state.stateElapsedMs = 0
       }
     } else {
-      const s = sampleClip(manifest.clips.rest, state.clipMs, true)
-      catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
+      if (images.sleep) {
+        const breath = Math.sin((now / 1000) * (Math.PI * 2 / 3.2))
+        catPose = {
+          sheet: 'sleep',
+          tile: 0,
+          face: null,
+          x: leftX,
+          translateY: 0,
+          sx: 1 - 0.012 * breath,
+          sy: 1 + 0.022 * breath,
+          zzz: true,
+        }
+      } else {
+        const s = sampleClip(manifest.clips.rest, state.clipMs, true)
+        catPose = {sheet: 'rest', tile: s.index, face: null, x: leftX, translateY: s.translateY}
+      }
       spiritPose = reactiveSpiritPose({
         tSec: now / 1000,
         mode: 'rest',
@@ -558,8 +619,19 @@ function frame(now) {
 
   const catLeft = catPose.x - LOGICAL_CELL / 2
   const catTop = RAIL_Y - LOGICAL_CELL + catPose.translateY + 4
-  drawSprite(catPose.sheet, catPose.tile, catLeft, catTop, LOGICAL_CELL)
-  drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
+  if (catPose.sx !== undefined || catPose.sy !== undefined) {
+    ctx.save()
+    ctx.translate(catPose.x, RAIL_Y + catPose.translateY)
+    ctx.scale(catPose.sx ?? 1, catPose.sy ?? 1)
+    ctx.translate(-catPose.x, -(RAIL_Y + catPose.translateY))
+    drawSprite(catPose.sheet, catPose.tile, catLeft, catTop, LOGICAL_CELL)
+    drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
+    ctx.restore()
+  } else {
+    drawSprite(catPose.sheet, catPose.tile, catLeft, catTop, LOGICAL_CELL)
+    drawWalkFace(catPose.face, catLeft, catTop, LOGICAL_CELL)
+  }
+  if (catPose.zzz) drawSleepZzz(catPose.x, now / 1000)
   ctx.restore()
 
   // Update vector Star Spirit SVG (match cat canvas scale around xMidYMax anchor)
@@ -625,7 +697,8 @@ async function boot() {
     patrolTimeline = buildPatrolTimeline(manifest)
     walkOutTimeline = buildWalkTimeline(manifest.clips.patrolOut, false)
     walkBackTimeline = buildWalkTimeline(manifest.clips.patrolBack, true)
-    state.mode = 'rest'
+    state.mode = 'returnRest'
+    state.subPhase = 'sleepLoop'
     state.currentX = LEFT_X
     hostLog(`HD Ready: ${Object.keys(images).length} sheets loaded (${patrolTimeline.events.length} patrol events)`)
     if (statusEl) {
