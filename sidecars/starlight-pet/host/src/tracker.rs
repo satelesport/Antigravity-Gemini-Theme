@@ -98,7 +98,7 @@ pub mod platform {
             let focused = hwnd == fg;
             let hwnd_raw = hwnd.0 as isize;
             if let Some(comp) = self.cached_composer {
-                let comp_w = (comp.right - comp.left).clamp(320, 960);
+                let comp_w = (comp.right - comp.left).clamp(320, 1440);
                 let pad_x = ((comp.right - comp.left) - comp_w) / 2;
                 // Slightly raise rim_y so paws rest on the outer composer card border
                 // rather than the inner text box line (e.g. Chromium ComboBox padding).

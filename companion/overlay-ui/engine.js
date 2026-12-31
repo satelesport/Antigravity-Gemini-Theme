@@ -14,7 +14,7 @@ const STAGE_W = 840
 const STAGE_H = 210
 const RAIL_Y = 198
 const LOGICAL_CELL = 148
-const LEFT_X = 95
+const LEFT_X = 64
 const MID_X = 420
 
 const params = new URLSearchParams(location.search)
