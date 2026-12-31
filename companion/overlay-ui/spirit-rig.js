@@ -106,7 +106,8 @@ export function reactiveSpiritPose({tSec, mode, anchorX, stateElapsedSec, walkDi
 
   if (mode === 'walking') {
     head = 58 + 14 * sin(tau * t / 1.0)
-    x = anchorX + (walkDir < 0 ? 104 : -104)
+    // When walking right from the far-left resting spot, wait at 181 as she walks past, then chase behind.
+    x = walkDir < 0 ? Math.min(802, anchorX + 104) : Math.max(181, anchorX - 104)
   } else if (mode === 'working') {
     glance = 0.65 + 0.35 * sin(tau * t / 4.0)
     const periodicCheer = (t % 5.5) > 4.2 && (t % 5.5) < 5.1 ? 1 : 0
@@ -129,10 +130,11 @@ export function reactiveSpiritPose({tSec, mode, anchorX, stateElapsedSec, walkDi
     wave = hold(u, 0.15, 0.4, 1.5, 2.0)
     surprise = hold(u, 0.0, 0.12, 0.28, 0.42)
     head = 60 + 26 * wave + 18 * surprise
+    x = anchorX < 155 ? anchorX + 86 : anchorX - 104
   } else if (mode === 'rest') {
     sleep = clamp(stateElapsedSec / 0.7)
     head = 58 * (1 - sleep) + 19 * sleep
-    x = anchorX - 104
+    x = anchorX < 155 ? anchorX + 86 : anchorX - 104
   }
 
   const breath = sleep * cos(tau * t / 1.06)

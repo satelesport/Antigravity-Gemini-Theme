@@ -14,7 +14,7 @@ const STAGE_W = 840
 const STAGE_H = 210
 const RAIL_Y = 198
 const LOGICAL_CELL = 148
-const LEFT_X = 220
+const LEFT_X = 95
 const MID_X = 420
 
 const params = new URLSearchParams(location.search)
@@ -199,7 +199,8 @@ function enterModeNow(nextMode) {
     }
   } else if (nextMode === 'returnRest') {
     if (state.currentX > LEFT_X + 12) {
-      beginWalk('returnRest', LEFT_X, 'walkBack')
+      state.mode = 'returnRest'
+      state.subPhase = 'celebrateOnce'
     } else {
       state.mode = 'returnRest'
       state.subPhase = 'restOnce'
@@ -400,7 +401,19 @@ function frame(now) {
       })
     }
   } else if (state.mode === 'returnRest') {
-    if (state.subPhase === 'walkBack') {
+    if (state.subPhase === 'celebrateOnce') {
+      const s = sampleClip(manifest.clips.celebrate, state.clipMs, false)
+      catPose = {sheet: 'celebrate', tile: s.index, face: null, x: state.currentX, translateY: s.translateY}
+      spiritPose = reactiveSpiritPose({
+        tSec: now / 1000,
+        mode: 'celebrate',
+        anchorX: state.currentX,
+        stateElapsedSec: state.stateElapsedMs / 1000,
+      })
+      if (s.done) {
+        beginWalk('returnRest', LEFT_X, 'walkBack')
+      }
+    } else if (state.subPhase === 'walkBack') {
       const s = sampleWalkTimeline(walkBackTimeline, state.clipMs, state.walkDurMs, state.walkStartX, state.walkTargetX)
       catPose = {sheet: s.sheet, tile: s.tile, face: s.face, x: s.x, translateY: 0}
       spiritPose = reactiveSpiritPose({
